@@ -71,6 +71,7 @@ export function resetKickoff(state, kickingTeam) {
     p.vy = 0;
     p.diving = 0;
     p.pressTime = 0;
+    p.pressBoostUntil = 0;
   }
   // The kickoff taker stands on the ball; the rest keep their shape.
   const taker = state.players.find((p) => p.team === kickingTeam && p.role === 'ST');
@@ -85,6 +86,13 @@ export function resetKickoff(state, kickingTeam) {
 
 export function swapSides(state) {
   for (const t of TEAMS) t.attackDir = -t.attackDir;
+  // Mirror every formation anchor with the swap: anchors are stored in
+  // pitch coordinates, so without this the AI's home base (anchorX + ball
+  // shift) would stay on the first-half side in the second half, and the
+  // goalkeepers' anchors would point at the wrong end. The live keeper
+  // logic itself already reads attackDir (see stepGoalkeeper), this keeps
+  // the anchors consistent with it.
+  for (const p of state.players) p.anchorX = PITCH_W - p.anchorX;
   state.half = 2;
 }
 

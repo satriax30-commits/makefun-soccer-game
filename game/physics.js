@@ -65,9 +65,11 @@ const GRAVITY = 680;
 const TURF_DRAG = 0.2;
 const AIR_DRAG = 0.86;
 
-// Advance the ball one fixed step. Returns 'goal-home' when the ball crosses
-// the right goal line inside the mouth, 'goal-away' for the left one, or ''.
-// A goal only counts while the ball is under the crossbar.
+// Advance the ball one fixed step. Returns 'goal-left' when the ball crosses
+// the left goal line inside the mouth, 'goal-right' for the right one, or ''.
+// A goal only counts while the ball is under the crossbar. The return names
+// the END crossed, never a team: which team scores depends on attackDir at
+// that moment (it flips at halftime), so the caller maps end -> team.
 export function stepBall(ball, net, dt) {
   ball.trail.unshift({ x: ball.x, y: ball.y, z: ball.z });
   if (ball.trail.length > 12) ball.trail.pop();
@@ -119,11 +121,11 @@ export function stepBall(ball, net, dt) {
   if (inMouthY && ball.z < CROSSBAR_Z) {
     if (ball.x < -BALL_R) {
       pokeNet(net, 0.5, Math.min(1, Math.max(0, ball.z / CROSSBAR_Z)), 1);
-      return 'goal-away';
+      return 'goal-left';
     }
     if (ball.x > PITCH_W + BALL_R) {
       pokeNet(net, 0.5, Math.min(1, Math.max(0, ball.z / CROSSBAR_Z)), 1);
-      return 'goal-home';
+      return 'goal-right';
     }
   }
   return '';

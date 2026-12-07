@@ -87,6 +87,7 @@ export function makePlayer(teamId, slot) {
     pressing: false,
     stride: 0,
     pressTime: 0,
+    pressBoostUntil: 0,
     diveVx: 0,
     diveVy: 0,
     diving: 0,

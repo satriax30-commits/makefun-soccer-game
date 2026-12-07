@@ -7,7 +7,7 @@
 
 import { GOAL_HALF_W, PITCH_H, PITCH_MID_Y, PITCH_W, TEAMS, makeRoster } from './teams.js';
 import { makeBall, makeNet, outOfBounds, pokeNet, stepBall, stepNet } from './physics.js';
-import { makeMatch, nearestTo, registerGoal, resetKickoff, startRestart, stepMatch } from './match.js';
+import { makeMatch, nearestTo, registerGoal, resetKickoff, startRestart, stepMatch, swapSides } from './match.js';
 import { passChainBonus, shotSpread, speedFactor, stepStamina } from './stamina.js';
 import { decideCarrier, stepAIPlayer, stepGoalkeeper } from './ai.js';
 import { attachInput, makeInput, moveVector, sprintHeld, updateCharge } from './input.js';
@@ -178,7 +178,9 @@ function stepControlled(state, dt) {
   const mv = moveVector(state.input);
   const sprinting = sprintHeld(state.input) && (mv.x !== 0 || mv.y !== 0) && p.stamina > 1;
   p.sprinting = sprinting;
-  p.pressing = false;
+  // A second-man press boost on the controlled player survives here too:
+  // without this the flag would be cleared every frame just like in the AI.
+  p.pressing = p.pressBoostUntil > 0 && state.timeSec < p.pressBoostUntil && state.ballTeam !== p.team;
   const speed = (sprinting ? 235 : 175) * speedFactor(p);
   if (mv.x !== 0 || mv.y !== 0) {
     p.vx = mv.x * speed;
@@ -225,16 +227,31 @@ function stepPlayers(state, dt) {
 
 function handlePickup(state) {
   const ball = state.ball;
-  if (ball.ownerId !== -1 || ball.z > 14) return;
+  if (ball.ownerId !== -1) return;
   const speed = Math.hypot(ball.vx, ball.vy);
   let best = null;
   let bestD = Infinity;
   for (const p of state.players) {
-    const reach = p.role === 'GK' ? 24 : 19;
-    const limit = p.role === 'GK' ? 620 : 430;
-    if (speed > limit) continue;
+    const isGk = p.role === 'GK';
     const d = Math.hypot(p.x - ball.x, p.y - ball.y);
-    if (d < reach && d < bestD) { bestD = d; best = p; }
+    if (ball.z > 14) {
+      // High ball: outfielders still cannot take it mid-air, but a keeper
+      // gets a save window on a ball heading for his own goal, inside dive
+      // reach (44) and below the top of the frame (z <= 48), at a speed he
+      // can handle (<= 620, his normal catching limit). Faster than that —
+      // e.g. the self-test's 700-speed lofted shot — still beats him, so a
+      // clean rising shot keeps scoring.
+      if (!isGk) continue;
+      const goalX = TEAMS[p.team].attackDir === 1 ? 0 : PITCH_W;
+      const towardGoal = (goalX === 0 && ball.vx < -100) || (goalX === PITCH_W && ball.vx > 100);
+      if (!towardGoal || ball.z > 48 || speed > 620 || d >= 44) continue;
+    } else {
+      const reach = isGk ? 24 : 19;
+      const limit = isGk ? 620 : 430;
+      if (speed > limit) continue;
+      if (d >= reach) continue;
+    }
+    if (d < bestD) { bestD = d; best = p; }
   }
   if (!best) return;
   const prevTeam = state.ballTeam;
@@ -310,7 +327,12 @@ function handleOutOfBounds(state) {
 }
 
 function onGoal(state, which) {
-  const scoringTeam = which === 'goal-home' ? 0 : 1;
+  // `which` names the END crossed ('goal-left' / 'goal-right'). The scorer
+  // is the team whose attackDir points at that end right now — after the
+  // halftime swap that is the opposite team from the first half, so a
+  // second-half goal to the left belongs to the team attacking left.
+  const dir = which === 'goal-right' ? 1 : -1;
+  const scoringTeam = TEAMS[0].attackDir === dir ? 0 : 1;
   const scorer = playerById(state, state.lastShooterId);
   const name = scorer && scorer.team === scoringTeam
     ? scorer.name.toUpperCase()
@@ -341,7 +363,7 @@ export function stepGame(state, dt) {
     stepPlayers(state, dt);
     if (state.ball.ownerId === -1) {
       const result = stepBall(state.ball, state.ball.x < PITCH_W / 2 ? state.netLeft : state.netRight, dt);
-      if (result === 'goal-home' || result === 'goal-away') {
+      if (result === 'goal-left' || result === 'goal-right') {
         onGoal(state, result);
         refreshBallTeam(state);
         return;
@@ -574,6 +596,95 @@ export function runSelfTest(state) {
   while (s1.match.phase !== 'GOAL' && steps < 180) { stepGame(s1, STEP); steps++; }
   out.goalRecorded = s1.match.score[0] === 1;
   out.goalSteps = steps;
+  // 1b/1c. Second-half goals must credit the team attacking that end NOW.
+  // After the halftime swap, home attacks left and away attacks right, so a
+  // ball crossing the LEFT line is a home goal and one crossing the RIGHT
+  // line is an away goal — the exact reverse of the first half. Each throw-
+  // away state swaps TEAMS and swaps back, so the shared TEAMS table is
+  // left exactly as it was for the tests below.
+  const s1b = createState(1);
+  s1b.aiControlAll = true;
+  swapSides(s1b);
+  s1b.match.phase = 'SECOND_HALF';
+  s1b.match.clockSec = 46 * 60;
+  s1b.lastShooterId = 5;
+  s1b.ball.ownerId = -1;
+  s1b.ball.x = 130;
+  s1b.ball.y = 260;
+  s1b.ball.z = 0;
+  s1b.ball.vx = -700;
+  s1b.ball.vy = 60;
+  s1b.ball.vz = 200;
+  steps = 0;
+  while (s1b.match.phase !== 'GOAL' && steps < 180) { stepGame(s1b, STEP); steps++; }
+  out.goalSecondHalfHome = s1b.match.score[0] === 1 && s1b.match.score[1] === 0;
+  out.goalSecondHalfHomeSteps = steps;
+  swapSides(s1b);
+  const s1c = createState(1);
+  s1c.aiControlAll = true;
+  swapSides(s1c);
+  s1c.match.phase = 'SECOND_HALF';
+  s1c.match.clockSec = 46 * 60;
+  s1c.lastShooterId = 15;
+  s1c.ball.ownerId = -1;
+  s1c.ball.x = 950;
+  s1c.ball.y = 260;
+  s1c.ball.z = 0;
+  s1c.ball.vx = 700;
+  s1c.ball.vy = 60;
+  s1c.ball.vz = 200;
+  steps = 0;
+  while (s1c.match.phase !== 'GOAL' && steps < 180) { stepGame(s1c, STEP); steps++; }
+  out.goalSecondHalfAway = s1c.match.score[1] === 1 && s1c.match.score[0] === 0;
+  out.goalSecondHalfAwaySteps = steps;
+  swapSides(s1c);
+  // 1d. Second-man press boost: the flag must survive the AI's per-frame
+  // rewrite for ~1.2s, then lapse. Direct stepAIPlayer calls, ball held by
+  // the away striker, boost on the FARTHER home defender (the AI would not
+  // press with him on its own, so any pressing is the boost).
+  const s4 = createState(1);
+  s4.match.phase = 'FIRST_HALF';
+  const awayStriker = s4.players.find((p) => p.id === 15);
+  s4.ball.ownerId = awayStriker.id;
+  s4.ball.x = awayStriker.x;
+  s4.ball.y = awayStriker.y;
+  refreshBallTeam(s4);
+  const homeDfs = s4.players.filter((p) => p.team === 0 && p.role === 'DF');
+  const farDf = homeDfs[0].x === homeDfs[1].x
+    ? (Math.abs(homeDfs[0].y - s4.ball.y) > Math.abs(homeDfs[1].y - s4.ball.y) ? homeDfs[0] : homeDfs[1])
+    : homeDfs[0];
+  farDf.pressBoostUntil = s4.timeSec + 1.2;
+  for (let i = 0; i < 30; i++) { s4.timeSec += STEP; stepAIPlayer(farDf, s4, STEP); }
+  out.pressBoostHolds = farDf.pressing === true;
+  // Back to anchors before the expiry check: the boost moved the defender
+  // toward the ball, which could make him the nearest presser on his own.
+  // From the anchors he is the second man, so only the boost can press.
+  for (const p of homeDfs) { p.x = p.anchorX; p.y = p.anchorY; p.vx = 0; p.vy = 0; }
+  s4.timeSec = farDf.pressBoostUntil + 0.1;
+  stepAIPlayer(farDf, s4, STEP);
+  out.pressBoostExpires = farDf.pressing === false;
+  // 1e. Keeper save window: a high (z 30), moderate-speed (500) ball heading
+  // for the away goal inside dive reach must be caught by the keeper.
+  const s5 = createState(1);
+  s5.aiControlAll = true;
+  s5.match.phase = 'FIRST_HALF';
+  // Keeper starts on his goal line (his anchor), not on the kickoff spot
+  // resetKickoff leaves him on — otherwise no keeper could ever be in
+  // range of a shot from the edge of the box.
+  const gk5 = s5.players.find((p) => p.id === 10);
+  gk5.x = gk5.anchorX;
+  gk5.y = gk5.anchorY;
+  s5.ball.ownerId = -1;
+  s5.ball.x = 1020;
+  s5.ball.y = 290;
+  s5.ball.z = 30;
+  s5.ball.vx = 500;
+  s5.ball.vy = 0;
+  s5.ball.vz = 0;
+  steps = 0;
+  while (s5.ball.ownerId === -1 && steps < 60) { stepGame(s5, STEP); steps++; }
+  out.gkHighSave = s5.ball.ownerId === 10;
+  out.gkHighSaveSteps = steps;
   // 2. A pass must complete to a teammate and grow the chain.
   const s2 = createState(1);
   s2.match.phase = 'FIRST_HALF';
@@ -622,7 +733,10 @@ function boot() {
     const carrier = playerById(state, state.ball.ownerId);
     if (carrier && carrier.team === 1) {
       const presser = nearestTo(state.players, 0, carrier.x, carrier.y);
-      if (presser) { presser.pressing = true; presser.sprinting = presser.stamina > 26; }
+      // Timer, not a one-frame flag: stepAIPlayer/stepControlled rewrite
+      // pressing every frame, so the boost lives in pressBoostUntil (sim
+      // seconds, ~1.2s) and both step functions honour it while it runs.
+      if (presser) { presser.pressBoostUntil = state.timeSec + 1.2; presser.pressing = true; presser.sprinting = presser.stamina > 26; }
     }
   };
   state.input.onCamera = () => {

@@ -79,6 +79,12 @@ export function stepAIPlayer(p, state, dt) {
   const ballLoose = state.ballTeam === -1;
   const shiftX = (ball.x - PITCH_W / 2) * 0.42;
   const shiftY = (ball.y - PITCH_MID_Y) * 0.35;
+  // Second-man press boost (set by the human's second-man call): a timer in
+  // simulation seconds, so it survives this function's per-frame rewrite of
+  // pressing/sprinting below instead of dying after one frame.
+  const pressBoost = !myTeamHasBall
+    && p.pressBoostUntil > 0
+    && state.timeSec < p.pressBoostUntil;
 
   // Home base: the formation anchor, shifted with the ball.
   let tx = p.anchorX + shiftX;
@@ -136,6 +142,17 @@ export function stepAIPlayer(p, state, dt) {
   if (ballLoose && ball.ownerId === -1) {
     const chaser = nearestOpponentToBall(players, 1 - p.team, ball);
     if (chaser === p) { tx = ball.x; ty = ball.y; speed = SPRINT_SPEED * speedFactor(p); }
+  }
+
+  // Second-man press boost wins over the shape above while it runs: sprint
+  // at the carrier instead of holding the zonal spot. It lapses on its own
+  // when the timer expires or our team wins the ball.
+  if (pressBoost) {
+    tx = ball.x + ball.vx * 0.1;
+    ty = ball.y + ball.vy * 0.1;
+    p.pressing = true;
+    p.sprinting = p.stamina > 26;
+    speed = (p.sprinting ? SPRINT_SPEED : OUT_SPEED) * speedFactor(p);
   }
 
   steerToward(p, tx, ty, dt, speed);
