@@ -1,0 +1,47 @@
+/* Alderwick Cup — page chrome around the canvas. System fonts only, no
+   external assets; the canvas itself is the game. */
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b1220;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+#pitch {
+  width: 100vw;
+  height: 100vh;
+  max-width: calc(100vh * 16 / 9);
+  max-height: calc(100vw * 9 / 16);
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+  background: #256d32;
+}
+
+/* Read aloud, never shown: the status line screen readers announce. */
+#status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#selftest {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: #0b1220;
+  background: #ffffff;
+  font-size: 10px;
+  white-space: pre;
+  display: none;
+}
